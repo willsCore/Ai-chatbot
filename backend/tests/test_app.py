@@ -3,6 +3,8 @@ import sys
 import unittest
 from unittest.mock import patch
 
+import mysql.connector
+
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
@@ -50,6 +52,51 @@ class TestStep1EnvAndConfig(unittest.TestCase):
     def test_cors_blocks_unlisted_origin(self):
         resp = self.client.get("/api/me", headers={"Origin": "https://evil.example"})
         self.assertIsNone(resp.headers.get("Access-Control-Allow-Origin"))
+
+
+class TestStep2ErrorHandlers(unittest.TestCase):
+    def setUp(self):
+        backend_app.app.testing = False
+        backend_app.app.config["PROPAGATE_EXCEPTIONS"] = False
+        self.client = backend_app.app.test_client()
+
+    def test_404_returns_json(self):
+        resp = self.client.get("/api/does-not-exist")
+        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(resp.get_json(), {"error": "Endpoint not found"})
+
+    def test_405_returns_json(self):
+        resp = self.client.get("/api/signin")
+        self.assertEqual(resp.status_code, 405)
+        self.assertEqual(resp.get_json(), {"error": "Method not allowed"})
+
+    def test_db_error_returns_503_json(self):
+        with patch.object(
+            backend_app,
+            "get_connection",
+            side_effect=mysql.connector.Error("Can't connect to MySQL server"),
+        ):
+            with self.assertLogs(backend_app.app.logger, level="ERROR"):
+                resp = self.client.post(
+                    "/api/signin",
+                    json={"name": "alice", "password": "password123"},
+                )
+        self.assertEqual(resp.status_code, 503)
+        self.assertEqual(resp.get_json(), {"error": "Database service unavailable"})
+
+    def test_unexpected_exception_returns_500_json(self):
+        with patch.object(
+            backend_app,
+            "get_connection",
+            side_effect=RuntimeError("boom"),
+        ):
+            with self.assertLogs(backend_app.app.logger, level="ERROR"):
+                resp = self.client.post(
+                    "/api/signin",
+                    json={"name": "alice", "password": "password123"},
+                )
+        self.assertEqual(resp.status_code, 500)
+        self.assertEqual(resp.get_json(), {"error": "Internal server error"})
 
 
 if __name__ == "__main__":

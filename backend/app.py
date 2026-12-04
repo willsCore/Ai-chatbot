@@ -5,6 +5,7 @@ import requests
 import os
 from dotenv import load_dotenv #Helper module to access secret keys in program
 import mysql.connector
+from werkzeug.exceptions import HTTPException
 from werkzeug.security import generate_password_hash
 from werkzeug.security import check_password_hash
 import jwt
@@ -58,6 +59,30 @@ cors_origins = [
 
 app = Flask(__name__)
 CORS(app, origins=cors_origins)
+
+
+@app.errorhandler(mysql.connector.Error)
+def handle_db_error(exc):
+    app.logger.error("Database error: %r", exc)
+    return jsonify({"error": "Database service unavailable"}), 503
+
+
+@app.errorhandler(404)
+def handle_not_found(_exc):
+    return jsonify({"error": "Endpoint not found"}), 404
+
+
+@app.errorhandler(405)
+def handle_method_not_allowed(_exc):
+    return jsonify({"error": "Method not allowed"}), 405
+
+
+@app.errorhandler(Exception)
+def handle_unexpected_error(exc):
+    if isinstance(exc, HTTPException):
+        return jsonify({"error": exc.description}), exc.code
+    app.logger.exception("Unhandled server error: %r", exc)
+    return jsonify({"error": "Internal server error"}), 500
 
 
 def clean_text(data, field):
