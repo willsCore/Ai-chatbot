@@ -30,6 +30,7 @@
   --pure-white: #111827;
   --navbar-bg: rgba(245, 247, 244, 0.55);
   --navbar-border: rgba(180, 190, 176, 0.5);
+  --auth-card-shadow: 0 20px 50px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.8);
   --grid-line: rgba(94, 148, 0, 0.08);
   --card-inset: inset 0 0 10px rgba(0, 0, 0, 0.04);
   --glow-intensity: 0.2;
@@ -50,10 +51,19 @@
   --pure-white: #FFFFFF;
   --navbar-bg: rgba(26, 26, 26, 0.45);
   --navbar-border: rgba(74, 74, 74, 0.45);
+  --auth-card-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --grid-line: rgba(118, 185, 0, 0.045);
   --card-inset: inset 0 0 15px rgba(0, 0, 0, 0.5);
   --glow-intensity: 0.3;
   --border-accent: 3px solid #76B900;
+
+  /* Neutral dark charcoal Nuxt UI surface overrides (removes slate navy tint) */
+  --ui-bg: #141414;
+  --ui-bg-muted: #1D1D1D;
+  --ui-bg-elevated: #222222;
+  --ui-bg-accented: #2C2C2C;
+  --ui-border: rgba(255, 255, 255, 0.12);
+  --ui-border-accented: rgba(255, 255, 255, 0.22);
 }
 
 html,
@@ -100,6 +110,28 @@ body {
   box-shadow:
     var(--card-inset),
     0 0 22px rgba(118, 185, 0, 0.16);
+}
+
+.auth-card {
+  background: var(--navbar-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--navbar-border);
+  box-shadow: var(--auth-card-shadow);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.auth-card:focus-within {
+  border-color: rgba(118, 185, 0, 0.48);
+}
+
+/* Keep browser autofill dark charcoal instead of pale blue/white */
+.dark input:-webkit-autofill,
+.dark input:-webkit-autofill:hover,
+.dark input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #FFFFFF;
+  -webkit-box-shadow: 0 0 0 1000px #141414 inset;
+  transition: background-color 5000s ease-in-out 0s;
 }
 
 .tech-accent-left {
