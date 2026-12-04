@@ -283,5 +283,31 @@ class TestStep4AuthValidation(unittest.TestCase):
         mock_log.assert_called_once_with(7, "login", 200)
 
 
+class TestStep5ConnectionPooling(unittest.TestCase):
+    def tearDown(self):
+        backend_app._db_pool = None
+
+    def test_get_connection_initializes_pool_once_and_reuses_it(self):
+        backend_app._db_pool = None
+        mock_pool = MagicMock()
+        mock_conn_1 = MagicMock()
+        mock_conn_2 = MagicMock()
+        mock_pool.get_connection.side_effect = [mock_conn_1, mock_conn_2]
+
+        with patch.object(backend_app.pooling, "MySQLConnectionPool", return_value=mock_pool) as mock_pool_cls:
+            conn_1 = backend_app.get_connection()
+            conn_2 = backend_app.get_connection()
+
+        mock_pool_cls.assert_called_once_with(
+            pool_name="ai_chatbot_pool",
+            pool_size=5,
+            pool_reset_session=True,
+            **backend_app.ai_chatbot_db_config,
+        )
+        self.assertIs(conn_1, mock_conn_1)
+        self.assertIs(conn_2, mock_conn_2)
+        self.assertEqual(mock_pool.get_connection.call_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

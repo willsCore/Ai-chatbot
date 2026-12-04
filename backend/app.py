@@ -7,6 +7,7 @@ import requests
 import os
 from dotenv import load_dotenv #Helper module to access secret keys in program
 import mysql.connector
+from mysql.connector import pooling
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import generate_password_hash
 from werkzeug.security import check_password_hash
@@ -48,9 +49,20 @@ ai_chatbot_db_config = {
     "database": os.getenv("DB_NAME"),
 }
 
+_db_pool = None
+
+
 # connection helper
 def get_connection():
-    return mysql.connector.connect(**ai_chatbot_db_config)
+    global _db_pool
+    if _db_pool is None:
+        _db_pool = pooling.MySQLConnectionPool(
+            pool_name="ai_chatbot_pool",
+            pool_size=5,
+            pool_reset_session=True,
+            **ai_chatbot_db_config,
+        )
+    return _db_pool.get_connection()
 
 
 cors_origins = [
