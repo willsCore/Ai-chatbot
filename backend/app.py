@@ -3,6 +3,8 @@ from functools import wraps
 import re
 from flask import Flask, g, jsonify, request
 from flask_cors import CORS
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 import requests
 import os
 from dotenv import load_dotenv #Helper module to access secret keys in program
@@ -73,6 +75,18 @@ cors_origins = [
 
 app = Flask(__name__)
 CORS(app, origins=cors_origins)
+
+limiter = Limiter(
+    get_remote_address,
+    app=app,
+    default_limits=["120 per minute"],
+    storage_uri="memory://",
+)
+
+
+@app.errorhandler(429)
+def handle_rate_limit(_exc):
+    return jsonify({"error": "Too many requests, please try again later"}), 429
 
 
 @app.errorhandler(mysql.connector.Error)
@@ -183,6 +197,7 @@ def me():
 
 
 @app.route("/api/signup", methods=["POST"])
+@limiter.limit("10 per hour")
 def signup():
     """Create a new user account."""
     # silent=True returns None on bad JSON instead of crashing; "or {}" gives an empty dict
@@ -237,6 +252,7 @@ def signup():
         conn.close()
 
 @app.route("/api/signin", methods=['POST'])
+@limiter.limit("10 per minute")
 def signin():
     """Sign a user in with name and password."""
     data = request.get_json(silent=True) or {}
@@ -311,6 +327,7 @@ def call_openrouter(model, messages, timeout=30):
 
 
 @app.route("/api/chat", methods=['POST'])
+@limiter.limit("20 per minute")
 @require_auth
 def chat():
     """Send a message to the AI bot and return its reply."""

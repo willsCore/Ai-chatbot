@@ -60,6 +60,7 @@ class TestStep1EnvAndConfig(unittest.TestCase):
 
 class TestStep2ErrorHandlers(unittest.TestCase):
     def setUp(self):
+        backend_app.limiter.reset()
         backend_app.app.testing = False
         backend_app.app.config["PROPAGATE_EXCEPTIONS"] = False
         self.client = backend_app.app.test_client()
@@ -105,6 +106,7 @@ class TestStep2ErrorHandlers(unittest.TestCase):
 
 class TestStep3AuthAndJWT(unittest.TestCase):
     def setUp(self):
+        backend_app.limiter.reset()
         backend_app.app.testing = False
         backend_app.app.config["PROPAGATE_EXCEPTIONS"] = False
         self.client = backend_app.app.test_client()
@@ -166,6 +168,7 @@ class TestStep3AuthAndJWT(unittest.TestCase):
 
 class TestStep4AuthValidation(unittest.TestCase):
     def setUp(self):
+        backend_app.limiter.reset()
         backend_app.app.testing = False
         backend_app.app.config["PROPAGATE_EXCEPTIONS"] = False
         self.client = backend_app.app.test_client()
@@ -312,6 +315,7 @@ class TestStep5ConnectionPooling(unittest.TestCase):
 
 class TestStep6ChatAndOpenRouter(unittest.TestCase):
     def setUp(self):
+        backend_app.limiter.reset()
         backend_app.app.testing = False
         backend_app.app.config["PROPAGATE_EXCEPTIONS"] = False
         self.client = backend_app.app.test_client()
@@ -405,6 +409,26 @@ class TestStep6ChatAndOpenRouter(unittest.TestCase):
         with patch.object(backend_app.requests, "post", side_effect=requests.Timeout("timed out")), \
              self.assertLogs(backend_app.app.logger, level="ERROR"):
             self.assertIsNone(backend_app.call_openrouter("test-model", []))
+
+
+class TestStep7RateLimiting(unittest.TestCase):
+    def setUp(self):
+        backend_app.limiter.reset()
+        backend_app.app.testing = False
+        backend_app.app.config["PROPAGATE_EXCEPTIONS"] = False
+        self.client = backend_app.app.test_client()
+
+    def test_signin_exceeding_rate_limit_returns_429_json(self):
+        for _ in range(10):
+            resp = self.client.post("/api/signin", json={})
+            self.assertEqual(resp.status_code, 400)
+
+        blocked = self.client.post("/api/signin", json={})
+        self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(
+            blocked.get_json(),
+            {"error": "Too many requests, please try again later"},
+        )
 
 
 if __name__ == "__main__":
