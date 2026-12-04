@@ -11,27 +11,53 @@ import jwt
 from datetime import datetime, timedelta, timezone
 from persona import BOT_PERSONA
 
-load_dotenv()
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+
+REQUIRED_ENV_VARS = [
+    "DB_HOST",
+    "DB_USER",
+    "DB_NAME",
+    "OPENROUTER_API_KEY",
+    "OPENROUTER_MODEL",
+    "JWT_SECRET",
+]
+
+
+def validate_env():
+    """Ensure all required environment variables are set before serving requests."""
+    missing = [var for var in REQUIRED_ENV_VARS if not os.getenv(var)]
+    if missing:
+        raise RuntimeError(f"Missing required environment variables: {', '.join(missing)}")
+
+
+validate_env()
 
 openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
 JWT_SECRET = os.getenv("JWT_SECRET")
 openrouter_model = os.getenv("OPENROUTER_MODEL")
+openrouter_vision_model = os.getenv("OPENROUTER_VISION_MODEL")
 
-#database configuration loaded from .env
+# database configuration loaded from .env
 ai_chatbot_db_config = {
     "host": os.getenv("DB_HOST"),
     "user": os.getenv("DB_USER"),
-    "password": os.getenv("DB_PASSWORD"),
+    "password": os.getenv("DB_PASSWORD", ""),
     "database": os.getenv("DB_NAME"),
 }
 
-#connection helper
+# connection helper
 def get_connection():
     return mysql.connector.connect(**ai_chatbot_db_config)
 
 
+cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
+    if origin.strip()
+]
+
 app = Flask(__name__)
-CORS(app, origins=["http://localhost:3000"])
+CORS(app, origins=cors_origins)
 
 
 def clean_text(data, field):
@@ -274,10 +300,70 @@ def signout():
     write_log(user_id, "logout", 200)
     return jsonify({"message": "Signed out"}), 200
 
+@app.route("/api/vision", methods=["POST"])
+def vision():
+    """Describe an image from a URL, or answer a question about it."""
+    user_id = get_current_user_id()
+    if user_id is None:
+        return jsonify({"error": "Authentication required"}), 401
+
+    data = request.get_json(silent=True) or {}
+    image_url = clean_text(data, "image_url")
+    question = clean_text(data, "question") or "Describe this image in detail."
+
+    if not image_url or not image_url.startswith(("http://", "https://")):
+        return jsonify({"error": "A valid image URL is required"}), 400
+    if len(image_url) > 2000 or len(question) > 2000:
+        return jsonify({"error": "Input is too long"}), 400
+
+    # The image URL goes to OpenRouter, which fetches the image itself
+    messages = [
+        {"role": "system", "content": BOT_PERSONA},
+        {"role": "user", "content": [
+            {"type": "text", "text": question},
+            {"type": "image_url", "image_url": {"url": image_url}},
+        ]},
+    ]
+
+    try:
+        resp = requests.post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {openrouter_api_key}",
+                "Content-Type": "application/json",
+            },
+            json={"model": openrouter_vision_model, "messages": messages},
+            timeout=60,
+        )
+        resp.raise_for_status()
+        reply = resp.json()["choices"][0]["message"]["content"]
+    except (requests.RequestException, KeyError, IndexError):
+        write_log(user_id, "vision", 502)
+        return jsonify({"error": "AI service unavailable"}), 502
+
+    # Save both messages so they appear on the history page
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.executemany(
+            "INSERT INTO chat_history (user_id, role, content) VALUES (%s, %s, %s)",
+            [
+                (user_id, "user", f"[Image] {image_url}\n{question}"),
+                (user_id, "assistant", reply),
+            ],
+        )
+        conn.commit()
+    finally:
+        cursor.close()
+        conn.close()
+
+    write_log(user_id, "vision", 200)
+    return jsonify({"reply": reply}), 200
 
 
-if __name__ =="__main__":
-    app.run(debug=True)
+if __name__ == "__main__":
+    debug_mode = os.getenv("FLASK_DEBUG", "false").lower() == "true"
+    app.run(debug=debug_mode)
     
 
 

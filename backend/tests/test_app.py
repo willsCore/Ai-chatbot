@@ -1,0 +1,56 @@
+import os
+import sys
+import unittest
+from unittest.mock import patch
+
+BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BACKEND_DIR not in sys.path:
+    sys.path.insert(0, BACKEND_DIR)
+
+# Provide fallback env vars so tests can import app even without a local .env file
+DEFAULT_TEST_ENV = {
+    "DB_HOST": "localhost",
+    "DB_USER": "root",
+    "DB_PASSWORD": "",
+    "DB_NAME": "ai_chatbot",
+    "OPENROUTER_API_KEY": "test-api-key",
+    "OPENROUTER_MODEL": "test-model",
+    "OPENROUTER_VISION_MODEL": "test-vision-model",
+    "JWT_SECRET": "test-secret-key-with-at-least-32-chars",
+}
+for _key, _val in DEFAULT_TEST_ENV.items():
+    os.environ.setdefault(_key, _val)
+
+import app as backend_app  # noqa: E402
+
+
+class TestStep1EnvAndConfig(unittest.TestCase):
+    def setUp(self):
+        self.client = backend_app.app.test_client()
+
+    def test_validate_env_passes_when_all_required_vars_set(self):
+        with patch.dict(os.environ, DEFAULT_TEST_ENV, clear=True):
+            backend_app.validate_env()
+
+    def test_validate_env_raises_when_required_var_missing(self):
+        incomplete = dict(DEFAULT_TEST_ENV)
+        incomplete.pop("JWT_SECRET")
+        incomplete.pop("OPENROUTER_API_KEY")
+        with patch.dict(os.environ, incomplete, clear=True):
+            with self.assertRaises(RuntimeError) as ctx:
+                backend_app.validate_env()
+            self.assertIn("JWT_SECRET", str(ctx.exception))
+            self.assertIn("OPENROUTER_API_KEY", str(ctx.exception))
+
+    def test_cors_allows_configured_localhost_and_127_origins(self):
+        for origin in ("http://localhost:3000", "http://127.0.0.1:3000"):
+            resp = self.client.get("/api/me", headers={"Origin": origin})
+            self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), origin)
+
+    def test_cors_blocks_unlisted_origin(self):
+        resp = self.client.get("/api/me", headers={"Origin": "https://evil.example"})
+        self.assertIsNone(resp.headers.get("Access-Control-Allow-Origin"))
+
+
+if __name__ == "__main__":
+    unittest.main()
