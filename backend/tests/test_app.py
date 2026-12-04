@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import jwt
 import mysql.connector
+import requests
 from werkzeug.security import generate_password_hash
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -307,6 +308,103 @@ class TestStep5ConnectionPooling(unittest.TestCase):
         self.assertIs(conn_1, mock_conn_1)
         self.assertIs(conn_2, mock_conn_2)
         self.assertEqual(mock_pool.get_connection.call_count, 2)
+
+
+class TestStep6ChatAndOpenRouter(unittest.TestCase):
+    def setUp(self):
+        backend_app.app.testing = False
+        backend_app.app.config["PROPAGATE_EXCEPTIONS"] = False
+        self.client = backend_app.app.test_client()
+        self.token = jwt.encode(
+            {"sub": "5", "exp": datetime.now(timezone.utc) + timedelta(hours=1)},
+            backend_app.JWT_SECRET,
+            algorithm="HS256",
+        )
+        self.auth_headers = {"Authorization": f"Bearer {self.token}"}
+
+    def test_chat_closes_read_connection_before_calling_openrouter(self):
+        events = []
+
+        read_conn = MagicMock()
+        read_cursor = MagicMock()
+        read_cursor.fetchall.return_value = [
+            {"role": "assistant", "content": "Hi there"},
+            {"role": "user", "content": "Hello"},
+        ]
+        read_conn.cursor.return_value = read_cursor
+        read_conn.close.side_effect = lambda: events.append("read_conn_closed")
+
+        write_conn = MagicMock()
+        write_cursor = MagicMock()
+        write_conn.cursor.return_value = write_cursor
+        write_conn.commit.side_effect = lambda: events.append("write_committed")
+
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {"choices": [{"message": {"content": "I am Sage!"}}]}
+
+        def fake_post(*args, **kwargs):
+            events.append("openrouter_called")
+            sent_messages = kwargs["json"]["messages"]
+            self.assertEqual(sent_messages[0]["role"], "system")
+            # Newest-first DB rows were reversed back into chronological order
+            self.assertEqual(sent_messages[1], {"role": "user", "content": "Hello"})
+            self.assertEqual(sent_messages[2], {"role": "assistant", "content": "Hi there"})
+            self.assertEqual(sent_messages[3], {"role": "user", "content": "Who are you?"})
+            return mock_resp
+
+        with patch.object(backend_app, "user_exists", return_value=True), \
+             patch.object(backend_app, "get_connection", side_effect=[read_conn, write_conn]), \
+             patch.object(backend_app.requests, "post", side_effect=fake_post), \
+             patch.object(backend_app, "write_log") as mock_log:
+            resp = self.client.post(
+                "/api/chat",
+                headers=self.auth_headers,
+                json={"message": "Who are you?"},
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json(), {"reply": "I am Sage!"})
+        self.assertEqual(events, ["read_conn_closed", "openrouter_called", "write_committed"])
+        write_cursor.executemany.assert_called_once()
+        mock_log.assert_called_once_with(5, "chat", 200)
+
+    def test_chat_returns_502_when_openrouter_returns_none_content(self):
+        read_conn = MagicMock()
+        read_cursor = MagicMock()
+        read_cursor.fetchall.return_value = []
+        read_conn.cursor.return_value = read_cursor
+
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {"choices": [{"message": {"content": None}}]}
+
+        with patch.object(backend_app, "user_exists", return_value=True), \
+             patch.object(backend_app, "get_connection", return_value=read_conn) as mock_get_conn, \
+             patch.object(backend_app.requests, "post", return_value=mock_resp), \
+             patch.object(backend_app, "write_log") as mock_log, \
+             self.assertLogs(backend_app.app.logger, level="ERROR"):
+            resp = self.client.post(
+                "/api/chat",
+                headers=self.auth_headers,
+                json={"message": "Hello"},
+            )
+
+        self.assertEqual(resp.status_code, 502)
+        self.assertEqual(resp.get_json(), {"error": "AI service unavailable"})
+        # Only 1 DB connection (read) — never attempted to insert None into chat_history
+        self.assertEqual(mock_get_conn.call_count, 1)
+        mock_log.assert_called_once_with(5, "chat", 502)
+
+    def test_call_openrouter_handles_type_error_and_request_exception(self):
+        bad_resp = MagicMock()
+        bad_resp.json.return_value = {"choices": None}
+
+        with patch.object(backend_app.requests, "post", return_value=bad_resp), \
+             self.assertLogs(backend_app.app.logger, level="ERROR"):
+            self.assertIsNone(backend_app.call_openrouter("test-model", []))
+
+        with patch.object(backend_app.requests, "post", side_effect=requests.Timeout("timed out")), \
+             self.assertLogs(backend_app.app.logger, level="ERROR"):
+            self.assertIsNone(backend_app.call_openrouter("test-model", []))
 
 
 if __name__ == "__main__":

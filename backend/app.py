@@ -283,21 +283,48 @@ def signin():
 
 
 
+def call_openrouter(model, messages, timeout=30):
+    """Send a chat completion request to OpenRouter and return the text reply, or None on failure."""
+    if not model:
+        app.logger.error("OpenRouter model is not configured")
+        return None
+    try:
+        resp = requests.post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {openrouter_api_key}",
+                "Content-Type": "application/json",
+            },
+            json={"model": model, "messages": messages},
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        reply = payload["choices"][0]["message"]["content"]
+        if not isinstance(reply, str) or not reply.strip():
+            app.logger.error("OpenRouter returned empty or non-text content: %r", payload)
+            return None
+        return reply
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
+        app.logger.error("OpenRouter call failed: %r", exc)
+        return None
+
+
 @app.route("/api/chat", methods=['POST'])
 @require_auth
 def chat():
     """Send a message to the AI bot and return its reply."""
     user_id = g.user_id
-    
 
     data = request.get_json(silent=True) or {}
-    message= clean_text(data, "message")
+    message = clean_text(data, "message")
     if not message:
-        return jsonify({"error":"Message is required"}), 400
+        return jsonify({"error": "Message is required"}), 400
 
     if len(message) > 2000:
-        return jsonify({"error":"Message is too long"}), 400
+        return jsonify({"error": "Message is too long"}), 400
 
+    # 1. Fetch recent history, then immediately release the pooled DB connection
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
@@ -306,32 +333,25 @@ def chat():
             (user_id,),
         )
         rows = cursor.fetchall()
-        rows.reverse()
-        history = [{"role": r["role"], "content": r["content"]} for r in rows]
+    finally:
+        cursor.close()
+        conn.close()
 
-        messages = [{"role": "system", "content": BOT_PERSONA}] + history
-        messages.append({"role": "user", "content": message})
+    rows.reverse()
+    history_msgs = [{"role": r["role"], "content": r["content"]} for r in rows]
+    messages = [{"role": "system", "content": BOT_PERSONA}] + history_msgs
+    messages.append({"role": "user", "content": message})
 
-        try:
-            resp = requests.post(
-                "https://openrouter.ai/api/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {openrouter_api_key}", 
-                    "Content-Type": "application/json"
-                },
-                json={
-                    "model": openrouter_model, 
-                    "messages": messages
-                },
-                timeout=30,
-            )
-            resp.raise_for_status()
-            reply = resp.json()["choices"][0]["message"]["content"]
+    # 2. Call OpenRouter without holding a DB connection open
+    reply = call_openrouter(openrouter_model, messages, timeout=30)
+    if reply is None:
+        write_log(user_id, "chat", 502)
+        return jsonify({"error": "AI service unavailable"}), 502
 
-        except (requests.RequestException, KeyError, IndexError) as exc:
-            write_log(user_id, "chat", 502)
-            return jsonify({"error": "AI service unavailable"}), 502
-        
+    # 3. Persist both messages together using a fresh pooled connection
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
         cursor.executemany(
             "INSERT INTO chat_history (user_id, role, content) VALUES (%s, %s, %s)",
             [
@@ -340,12 +360,12 @@ def chat():
             ],
         )
         conn.commit()
-        write_log(user_id, "chat", 200)
-        return jsonify({"reply": reply}), 200
-            
     finally:
         cursor.close()
         conn.close()
+
+    write_log(user_id, "chat", 200)
+    return jsonify({"reply": reply}), 200
 
 @app.route("/api/history", methods=["GET"])
 @require_auth
