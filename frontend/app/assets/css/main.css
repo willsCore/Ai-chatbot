@@ -16,3 +16,89 @@
   --color-green-900: #0A5331;
   --color-green-950: #052E16;
 }
+
+.sage-markdown > * + * {
+  margin-top: 0.75rem;
+}
+
+.sage-markdown h1,
+.sage-markdown h2,
+.sage-markdown h3,
+.sage-markdown h4 {
+  font-weight: 600;
+  margin-top: 1.25rem;
+  color: var(--ui-text-highlighted);
+}
+
+.sage-markdown h1 {
+  font-size: 1.25rem;
+}
+
+.sage-markdown h2 {
+  font-size: 1.125rem;
+}
+
+.sage-markdown ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+}
+
+.sage-markdown ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+}
+
+.sage-markdown li + li {
+  margin-top: 0.25rem;
+}
+
+.sage-markdown blockquote {
+  border-left: 3px solid var(--ui-border-accented);
+  padding-left: 0.75rem;
+  color: var(--ui-text-muted);
+}
+
+.sage-markdown table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.sage-markdown th,
+.sage-markdown td {
+  border: 1px solid var(--ui-border);
+  padding: 0.375rem 0.625rem;
+  text-align: left;
+}
+
+.sage-markdown th {
+  font-weight: 600;
+  background: var(--ui-bg-elevated);
+}
+
+.sage-markdown code {
+  background: var(--ui-bg-accented);
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+  font-size: 0.875em;
+}
+
+.sage-markdown pre {
+  overflow-x: auto;
+  padding: 0.875rem;
+  background: var(--ui-bg-inverted);
+  color: var(--ui-text-inverted);
+  border-radius: 0.5rem;
+}
+
+.sage-markdown pre code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+
+.sage-markdown a {
+  color: var(--ui-primary);
+  text-decoration: underline;
+}
