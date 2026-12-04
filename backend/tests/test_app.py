@@ -1,3 +1,5 @@
+import base64
+import io
 import os
 import sys
 import unittest
@@ -477,6 +479,147 @@ class TestStep8HistoryAndSignout(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.get_json(), {"message": "Signed out"})
         mock_log.assert_called_once_with(9, "logout", 200)
+
+
+class TestPhase2VisionUpload(unittest.TestCase):
+    VALID_PNG_BYTES = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRfake-png-data"
+
+    def setUp(self):
+        backend_app.limiter.reset()
+        backend_app.app.testing = False
+        backend_app.app.config["PROPAGATE_EXCEPTIONS"] = False
+        self.client = backend_app.app.test_client()
+        self.token = jwt.encode(
+            {"sub": "11", "exp": datetime.now(timezone.utc) + timedelta(hours=1)},
+            backend_app.JWT_SECRET,
+            algorithm="HS256",
+        )
+        self.auth_headers = {"Authorization": f"Bearer {self.token}"}
+
+    def test_vision_requires_auth(self):
+        resp = self.client.post("/api/vision")
+        self.assertEqual(resp.status_code, 401)
+        self.assertEqual(resp.get_json(), {"error": "Authentication required"})
+
+    def test_vision_missing_image_returns_400(self):
+        with patch.object(backend_app, "user_exists", return_value=True):
+            resp = self.client.post(
+                "/api/vision",
+                headers=self.auth_headers,
+                data={"question": "What is this?"},
+                content_type="multipart/form-data",
+            )
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.get_json(), {"error": "An image file is required"})
+
+    def test_vision_empty_file_returns_400(self):
+        with patch.object(backend_app, "user_exists", return_value=True):
+            resp = self.client.post(
+                "/api/vision",
+                headers=self.auth_headers,
+                data={"image": (io.BytesIO(b""), "empty.png")},
+                content_type="multipart/form-data",
+            )
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.get_json(), {"error": "Uploaded image file is empty"})
+
+    def test_vision_rejects_spoofed_non_image_file(self):
+        with patch.object(backend_app, "user_exists", return_value=True):
+            resp = self.client.post(
+                "/api/vision",
+                headers=self.auth_headers,
+                data={"image": (io.BytesIO(b"hello this is plain text"), "fake.png")},
+                content_type="multipart/form-data",
+            )
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("Unsupported image format", resp.get_json()["error"])
+
+    def test_vision_rejects_oversized_question(self):
+        with patch.object(backend_app, "user_exists", return_value=True):
+            resp = self.client.post(
+                "/api/vision",
+                headers=self.auth_headers,
+                data={
+                    "image": (io.BytesIO(self.VALID_PNG_BYTES), "photo.png"),
+                    "question": "q" * 2001,
+                },
+                content_type="multipart/form-data",
+            )
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.get_json(), {"error": "Question is too long"})
+
+    def test_vision_rejects_file_over_5mb_with_413_json(self):
+        oversized = self.VALID_PNG_BYTES + (b"0" * (backend_app.MAX_IMAGE_BYTES + 100))
+        with patch.object(backend_app, "user_exists", return_value=True):
+            resp = self.client.post(
+                "/api/vision",
+                headers=self.auth_headers,
+                data={"image": (io.BytesIO(oversized), "huge.png")},
+                content_type="multipart/form-data",
+            )
+        self.assertEqual(resp.status_code, 413)
+        self.assertEqual(resp.get_json(), {"error": "Image file is too large (max 5 MB)"})
+
+    def test_vision_valid_png_upload_encodes_data_uri_and_saves_history(self):
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_conn.cursor.return_value = mock_cursor
+
+        expected_data_uri = (
+            "data:image/png;base64,"
+            + base64.b64encode(self.VALID_PNG_BYTES).decode("ascii")
+        )
+
+        with patch.object(backend_app, "user_exists", return_value=True), \
+             patch.object(backend_app, "call_openrouter", return_value="A green leaf.") as mock_or, \
+             patch.object(backend_app, "get_connection", return_value=mock_conn), \
+             patch.object(backend_app, "write_log") as mock_log:
+            resp = self.client.post(
+                "/api/vision",
+                headers=self.auth_headers,
+                data={
+                    "image": (io.BytesIO(self.VALID_PNG_BYTES), "../my photo.png"),
+                    "question": "What plant is this?",
+                },
+                content_type="multipart/form-data",
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json(), {"reply": "A green leaf."})
+
+        # Confirm base64 data URI was sent to OpenRouter
+        sent_messages = mock_or.call_args[0][1]
+        self.assertEqual(sent_messages[1]["content"][0], {"type": "text", "text": "What plant is this?"})
+        self.assertEqual(sent_messages[1]["content"][1], {
+            "type": "image_url",
+            "image_url": {"url": expected_data_uri},
+        })
+
+        # Confirm safe filename (no path traversal, no raw base64) was saved to chat_history
+        inserted_rows = mock_cursor.executemany.call_args[0][1]
+        self.assertEqual(inserted_rows, [
+            (11, "user", "[Image: my_photo.png]\nWhat plant is this?"),
+            (11, "assistant", "A green leaf."),
+        ])
+        mock_conn.commit.assert_called_once()
+        mock_log.assert_called_once_with(11, "vision", 200)
+
+    def test_vision_openrouter_failure_returns_502_without_saving_history(self):
+        with patch.object(backend_app, "user_exists", return_value=True), \
+             patch.object(backend_app, "call_openrouter", return_value=None), \
+             patch.object(backend_app, "get_connection") as mock_get_conn, \
+             patch.object(backend_app, "write_log") as mock_log:
+            resp = self.client.post(
+                "/api/vision",
+                headers=self.auth_headers,
+                data={"image": (io.BytesIO(self.VALID_PNG_BYTES), "photo.png")},
+                content_type="multipart/form-data",
+            )
+
+        self.assertEqual(resp.status_code, 502)
+        self.assertEqual(resp.get_json(), {"error": "AI service unavailable"})
+        mock_get_conn.assert_not_called()
+        mock_log.assert_called_once_with(11, "vision", 502)
 
 
 if __name__ == "__main__":

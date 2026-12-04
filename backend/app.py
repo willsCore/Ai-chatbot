@@ -1,4 +1,5 @@
 
+import base64
 from functools import wraps
 import re
 from flask import Flask, g, jsonify, request
@@ -13,6 +14,7 @@ from mysql.connector import pooling
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import generate_password_hash
 from werkzeug.security import check_password_hash
+from werkzeug.utils import secure_filename
 import jwt
 from datetime import datetime, timedelta, timezone
 from persona import BOT_PERSONA
@@ -73,7 +75,10 @@ cors_origins = [
     if origin.strip()
 ]
 
+MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
+
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = MAX_IMAGE_BYTES
 CORS(app, origins=cors_origins)
 
 limiter = Limiter(
@@ -82,6 +87,11 @@ limiter = Limiter(
     default_limits=["120 per minute"],
     storage_uri="memory://",
 )
+
+
+@app.errorhandler(413)
+def handle_payload_too_large(_exc):
+    return jsonify({"error": "Image file is too large (max 5 MB)"}), 413
 
 
 @app.errorhandler(429)
@@ -417,55 +427,70 @@ def signout():
     write_log(user_id, "logout", 200)
     return jsonify({"message": "Signed out"}), 200
 
+def detect_image_mime(data):
+    """Identify image MIME type from file magic bytes, or return None if unsupported."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
 @app.route("/api/vision", methods=["POST"])
+@limiter.limit("10 per minute")
+@require_auth
 def vision():
-    """Describe an image from a URL, or answer a question about it."""
-    user_id = get_current_user_id()
-    if user_id is None:
-        return jsonify({"error": "Authentication required"}), 401
+    """Describe an uploaded image file, or answer a question about it."""
+    user_id = g.user_id
 
-    data = request.get_json(silent=True) or {}
-    image_url = clean_text(data, "image_url")
-    question = clean_text(data, "question") or "Describe this image in detail."
+    image_file = request.files.get("image")
+    if image_file is None or not image_file.filename:
+        return jsonify({"error": "An image file is required"}), 400
 
-    if not image_url or not image_url.startswith(("http://", "https://")):
-        return jsonify({"error": "A valid image URL is required"}), 400
-    if len(image_url) > 2000 or len(question) > 2000:
-        return jsonify({"error": "Input is too long"}), 400
+    question = (request.form.get("question") or "").strip() or "Describe this image in detail."
+    if len(question) > 2000:
+        return jsonify({"error": "Question is too long"}), 400
 
-    # The image URL goes to OpenRouter, which fetches the image itself
+    image_bytes = image_file.read(MAX_IMAGE_BYTES + 1)
+    if not image_bytes:
+        return jsonify({"error": "Uploaded image file is empty"}), 400
+    if len(image_bytes) > MAX_IMAGE_BYTES:
+        return jsonify({"error": "Image file is too large (max 5 MB)"}), 413
+
+    mime_type = detect_image_mime(image_bytes)
+    if mime_type is None:
+        return jsonify({"error": "Unsupported image format. Use PNG, JPEG, GIF, or WebP."}), 400
+
+    encoded = base64.b64encode(image_bytes).decode("ascii")
+    data_uri = f"data:{mime_type};base64,{encoded}"
+
     messages = [
         {"role": "system", "content": BOT_PERSONA},
         {"role": "user", "content": [
             {"type": "text", "text": question},
-            {"type": "image_url", "image_url": {"url": image_url}},
+            {"type": "image_url", "image_url": {"url": data_uri}},
         ]},
     ]
 
-    try:
-        resp = requests.post(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers={
-                "Authorization": f"Bearer {openrouter_api_key}",
-                "Content-Type": "application/json",
-            },
-            json={"model": openrouter_vision_model, "messages": messages},
-            timeout=60,
-        )
-        resp.raise_for_status()
-        reply = resp.json()["choices"][0]["message"]["content"]
-    except (requests.RequestException, KeyError, IndexError):
+    reply = call_openrouter(openrouter_vision_model, messages, timeout=60)
+    if reply is None:
         write_log(user_id, "vision", 502)
         return jsonify({"error": "AI service unavailable"}), 502
 
-    # Save both messages so they appear on the history page
+    safe_name = secure_filename(image_file.filename) or "uploaded_image"
+
+    # Save both messages so they appear on the history page (without storing raw base64)
     conn = get_connection()
     cursor = conn.cursor()
     try:
         cursor.executemany(
             "INSERT INTO chat_history (user_id, role, content) VALUES (%s, %s, %s)",
             [
-                (user_id, "user", f"[Image] {image_url}\n{question}"),
+                (user_id, "user", f"[Image: {safe_name}]\n{question}"),
                 (user_id, "assistant", reply),
             ],
         )
