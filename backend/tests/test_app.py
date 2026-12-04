@@ -2,10 +2,11 @@ import os
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import jwt
 import mysql.connector
+from werkzeug.security import generate_password_hash
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BACKEND_DIR not in sys.path:
@@ -160,6 +161,126 @@ class TestStep3AuthAndJWT(unittest.TestCase):
             resp = self.client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.get_json(), {"user_id": 42})
+
+
+class TestStep4AuthValidation(unittest.TestCase):
+    def setUp(self):
+        backend_app.app.testing = False
+        backend_app.app.config["PROPAGATE_EXCEPTIONS"] = False
+        self.client = backend_app.app.test_client()
+
+    def test_signup_rejects_name_over_50_chars(self):
+        resp = self.client.post("/api/signup", json={
+            "name": "a" * 51,
+            "email": "alice@example.com",
+            "password": "password123",
+            "confirm_password": "password123",
+        })
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("50", resp.get_json()["error"])
+
+    def test_signup_rejects_invalid_email(self):
+        resp = self.client.post("/api/signup", json={
+            "name": "alice",
+            "email": "not-an-email",
+            "password": "password123",
+            "confirm_password": "password123",
+        })
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("email", resp.get_json()["error"].lower())
+
+    def test_signup_rejects_whitespace_only_password(self):
+        resp = self.client.post("/api/signup", json={
+            "name": "alice",
+            "email": "alice@example.com",
+            "password": "        ",
+            "confirm_password": "        ",
+        })
+        self.assertEqual(resp.status_code, 400)
+
+    def test_signup_rejects_password_over_128_chars(self):
+        long_pw = "p" * 129
+        resp = self.client.post("/api/signup", json={
+            "name": "alice",
+            "email": "alice@example.com",
+            "password": long_pw,
+            "confirm_password": long_pw,
+        })
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("128", resp.get_json()["error"])
+
+    def test_signup_normalizes_email_and_creates_account(self):
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_conn.cursor.return_value = mock_cursor
+
+        with patch.object(backend_app, "get_connection", return_value=mock_conn):
+            resp = self.client.post("/api/signup", json={
+                "name": "alice",
+                "email": "Alice@Example.COM",
+                "password": "password123",
+                "confirm_password": "password123",
+            })
+
+        self.assertEqual(resp.status_code, 201)
+        self.assertEqual(resp.get_json(), {"message": "Account created"})
+        executed_params = mock_cursor.execute.call_args[0][1]
+        self.assertEqual(executed_params[0], "alice")
+        self.assertEqual(executed_params[1], "alice@example.com")
+        mock_conn.commit.assert_called_once()
+
+    def test_signup_duplicate_returns_409(self):
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_cursor.execute.side_effect = mysql.connector.IntegrityError("Duplicate entry")
+        mock_conn.cursor.return_value = mock_cursor
+
+        with patch.object(backend_app, "get_connection", return_value=mock_conn):
+            resp = self.client.post("/api/signup", json={
+                "name": "alice",
+                "email": "alice@example.com",
+                "password": "password123",
+                "confirm_password": "password123",
+            })
+
+        self.assertEqual(resp.status_code, 409)
+        self.assertEqual(resp.get_json(), {"error": "Name or email already exists"})
+
+    def test_signin_rejects_oversized_password_without_hitting_db(self):
+        with patch.object(backend_app, "get_connection") as mock_get_conn, \
+             patch.object(backend_app, "write_log") as mock_log:
+            resp = self.client.post("/api/signin", json={
+                "name": "alice",
+                "password": "p" * 129,
+            })
+
+        self.assertEqual(resp.status_code, 401)
+        mock_get_conn.assert_not_called()
+        mock_log.assert_called_once_with(None, "login_failed", 401)
+
+    def test_signin_succeeds_with_valid_credentials(self):
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_cursor.fetchone.return_value = {
+            "id": 7,
+            "name": "alice",
+            "password_hash": generate_password_hash("password123"),
+        }
+        mock_conn.cursor.return_value = mock_cursor
+
+        with patch.object(backend_app, "get_connection", return_value=mock_conn), \
+             patch.object(backend_app, "write_log") as mock_log:
+            resp = self.client.post("/api/signin", json={
+                "name": "alice",
+                "password": "password123",
+            })
+
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_json()
+        self.assertEqual(body["message"], "Signed in")
+        decoded = jwt.decode(body["token"], backend_app.JWT_SECRET, algorithms=["HS256"])
+        self.assertEqual(decoded["sub"], "7")
+        mock_log.assert_called_once_with(7, "login", 200)
 
 
 if __name__ == "__main__":

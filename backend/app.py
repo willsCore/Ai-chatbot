@@ -1,5 +1,6 @@
 
 from functools import wraps
+import re
 from flask import Flask, g, jsonify, request
 from flask_cors import CORS
 import requests
@@ -84,6 +85,13 @@ def handle_unexpected_error(exc):
         return jsonify({"error": exc.description}), exc.code
     app.logger.exception("Unhandled server error: %r", exc)
     return jsonify({"error": "Internal server error"}), 500
+
+
+EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+MAX_NAME_LEN = 50
+MAX_EMAIL_LEN = 255
+MIN_PASSWORD_LEN = 8
+MAX_PASSWORD_LEN = 128
 
 
 def clean_text(data, field):
@@ -174,13 +182,22 @@ def signup():
         return jsonify({"error": error}), 400
 
     name = clean_text(data, "name")
-    email = clean_text(data, "email")
+    email = clean_text(data, "email").lower()
     password = data.get("password")
     confirm_password = data.get("confirm_password")
 
-    # isinstance guards against non-text input such as a number
-    if not isinstance(password, str) or len(password) < 8:
-        return jsonify({"error": "Password must be at least 8 characters"}), 400
+    if len(name) > MAX_NAME_LEN:
+        return jsonify({"error": f"Name must be at most {MAX_NAME_LEN} characters"}), 400
+
+    if len(email) > MAX_EMAIL_LEN or not EMAIL_REGEX.match(email):
+        return jsonify({"error": "A valid email address is required"}), 400
+
+    # isinstance guards against non-text input such as a number; also reject blank/oversized passwords
+    if not isinstance(password, str) or not password.strip() or len(password) < MIN_PASSWORD_LEN:
+        return jsonify({"error": f"Password must be at least {MIN_PASSWORD_LEN} characters"}), 400
+
+    if len(password) > MAX_PASSWORD_LEN:
+        return jsonify({"error": f"Password must be at most {MAX_PASSWORD_LEN} characters"}), 400
 
     # Confirm password is only a frontend check; it is never stored
     if password != confirm_password:
@@ -212,12 +229,16 @@ def signin():
     """Sign a user in with name and password."""
     data = request.get_json(silent=True) or {}
 
-    error = check_required(data, ["name", "password"])
-    if error:
-        return jsonify({"error": error}), 400
-
     name = clean_text(data, "name")
     password = data.get("password")
+
+    if not name:
+        return jsonify({"error": "name is required"}), 400
+    if not isinstance(password, str) or not password:
+        return jsonify({"error": "password is required"}), 400
+    if len(name) > MAX_NAME_LEN or len(password) > MAX_PASSWORD_LEN:
+        write_log(None, "login_failed", 401)
+        return jsonify({"error": "Invalid name or password"}), 401
 
     
     conn = get_connection()
