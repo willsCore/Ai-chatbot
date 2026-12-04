@@ -95,8 +95,11 @@ The backend is a Flask REST API that handles accounts, the AI chat, saved histor
 |---|---|
 | `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | MySQL connection (XAMPP defaults: `localhost`, `root`, empty, `ai_chatbot`) |
 | `OPENROUTER_API_KEY` | Your OpenRouter API key |
-| `OPENROUTER_MODEL` | OpenRouter model ID (currently a free NVIDIA Nemotron model) |
+| `OPENROUTER_MODEL` | OpenRouter model ID for text chat |
+| `OPENROUTER_VISION_MODEL` | OpenRouter vision model ID for `/api/vision` image uploads |
 | `JWT_SECRET` | Long random string used to sign auth tokens |
+| `CORS_ORIGINS` | Comma-separated allowed frontend origins (default: `http://localhost:3000,http://127.0.0.1:3000`) |
+| `FLASK_DEBUG` | Set to `true` for local debug mode (default: `false`) |
 
 ### Endpoints
 
@@ -104,10 +107,11 @@ Protected endpoints need the header `Authorization: Bearer <token>`. The token c
 
 | Method | Path | Auth | Purpose | Status codes |
 |---|---|---|---|---|
-| POST | `/api/signup` | No | Create an account (name, email, password, confirm_password) | `201`, `400`, `409` |
-| POST | `/api/signin` | No | Sign in with name and password, returns a token | `200`, `400`, `401` |
+| POST | `/api/signup` | No | Create an account (`name`, `email`, `password`, `confirm_password`) | `201`, `400`, `409`, `429` |
+| POST | `/api/signin` | No | Sign in with `name` and `password`, returns a token | `200`, `400`, `401`, `429` |
 | POST | `/api/signout` | Yes | Record a logout event | `200`, `401` |
-| POST | `/api/chat` | Yes | Send a message to Sage and get a reply | `200`, `400`, `401`, `502` |
+| POST | `/api/chat` | Yes | Send a text message to Sage and get a reply | `200`, `400`, `401`, `429`, `502` |
+| POST | `/api/vision` | Yes | Upload an image (`multipart/form-data`: `image` file + optional `question`) for Sage to analyze | `200`, `400`, `401`, `413`, `429`, `502` |
 | GET | `/api/history` | Yes | List the signed-in user's saved messages, oldest first | `200`, `401` |
 | GET | `/api/me` | Yes | Return the signed-in user's id (token check) | `200`, `401` |
 
@@ -117,27 +121,41 @@ Protected endpoints need the header `Authorization: Bearer <token>`. The token c
 |---|---|
 | `200` | Success |
 | `201` | Account created |
-| `400` | Invalid request (missing field, passwords don't match, message too long) |
-| `401` | Missing, invalid or expired token, or wrong name or password |
+| `400` | Invalid request (missing field, invalid email, unsupported image format, message too long) |
+| `401` | Missing, invalid, expired, or deleted-user token, or wrong name/password |
 | `409` | Name or email already exists |
-| `502` | The AI service (OpenRouter) failed |
+| `413` | Uploaded image file exceeds the 5 MB limit |
+| `429` | Rate limit exceeded |
+| `502` | The AI service (OpenRouter) failed or returned an empty reply |
+| `503` | Database service unavailable |
 
 All errors return JSON in the form `{"error": "message"}`.
 
 ### Design notes
 
-- **Passwords** are stored only as salted hashes (Werkzeug).
-- **SQL** uses parameterized queries (`%s` placeholders) to prevent SQL injection.
+- **Startup validation:** required environment variables are checked on boot so missing config fails fast.
+- **Passwords** are stored only as salted hashes (Werkzeug) and validated for length (8–128 chars, non-blank).
+- **SQL** uses parameterized queries (`%s` placeholders) and a `MySQLConnectionPool` (`pool_size=5`).
 - **Sign-in errors** use one generic message, "Invalid name or password", so attackers can't learn which names exist.
-- **Ownership:** the user id comes from the verified token, never from the request body, so users only see their own chats.
-- **Chat flow:** the AI is called first, then the user message and the reply are saved together, so history never holds a question without an answer.
-- **Logging:** logins, failed logins, logouts and chat requests are written to the `logs` table. A logging failure never breaks a request.
+- **Ownership & auth:** `@require_auth` verifies the JWT and confirms the user still exists in MySQL; the user id always comes from the token.
+- **Chat flow:** history is read and the DB connection is released before calling OpenRouter; user message and reply are saved together only on a valid AI response.
+- **Vision uploads:** `/api/vision` accepts `multipart/form-data` up to 5 MB, validates real file magic bytes (PNG, JPEG, GIF, WebP), sends a base64 Data URI to OpenRouter, and saves `[Image: <filename>]` + question to `chat_history` without storing raw base64 in MySQL.
+- **Rate limiting (`Flask-Limiter`):** `120/min` default, `10/hr` on `/api/signup`, `10/min` on `/api/signin`, `20/min` on `/api/chat`, and `10/min` on `/api/vision`.
+- **Logging:** logins, failed logins, logouts, chat, and vision requests are written to the `logs` table. A logging failure never breaks a request.
 - **Signout:** tokens are stateless, so signout records the event and the frontend must discard the token. It stays valid until it expires.
-- **CORS** allows the Nuxt dev server at `http://localhost:3000`.
+- **CORS & debug:** configured via `CORS_ORIGINS` and `FLASK_DEBUG` environment variables.
+
+### Running Backend Tests
+
+Run the unit test suite (38 tests, using Python's built-in `unittest` with mocked DB and OpenRouter calls):
+
+```powershell
+.\backend\venv\Scripts\python.exe -m unittest discover -s backend/tests -v
+```
 
 ## Project Status
 
 - [x] Task 1: Database
-- [ ] Task 2: Backend (Flask API)
-- [ ] Task 3: Frontend (Nuxt)
-- [ ] Task 4: Audio and vision (bonus)
+- [x] Task 2: Backend (Flask API + device image upload vision route + unit tests)
+- [ ] Task 3: Frontend (rebuild planned)
+- [ ] Task 4: Audio and vision UI integration
