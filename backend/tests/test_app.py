@@ -431,5 +431,53 @@ class TestStep7RateLimiting(unittest.TestCase):
         )
 
 
+class TestStep8HistoryAndSignout(unittest.TestCase):
+    def setUp(self):
+        backend_app.limiter.reset()
+        backend_app.app.testing = False
+        backend_app.app.config["PROPAGATE_EXCEPTIONS"] = False
+        self.client = backend_app.app.test_client()
+        self.token = jwt.encode(
+            {"sub": "9", "exp": datetime.now(timezone.utc) + timedelta(hours=1)},
+            backend_app.JWT_SECRET,
+            algorithm="HS256",
+        )
+        self.auth_headers = {"Authorization": f"Bearer {self.token}"}
+
+    def test_history_returns_messages_with_iso_timestamps(self):
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        ts1 = datetime(2026, 12, 4, 1, 0, 0)
+        ts2 = datetime(2026, 12, 4, 1, 0, 5)
+        mock_cursor.fetchall.return_value = [
+            {"id": 1, "role": "user", "content": "Hi", "created_at": ts1},
+            {"id": 2, "role": "assistant", "content": "Hello!", "created_at": ts2},
+        ]
+        mock_conn.cursor.return_value = mock_cursor
+
+        with patch.object(backend_app, "user_exists", return_value=True), \
+             patch.object(backend_app, "get_connection", return_value=mock_conn):
+            resp = self.client.get("/api/history", headers=self.auth_headers)
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json(), {
+            "messages": [
+                {"id": 1, "role": "user", "content": "Hi", "created_at": ts1.isoformat()},
+                {"id": 2, "role": "assistant", "content": "Hello!", "created_at": ts2.isoformat()},
+            ]
+        })
+        mock_cursor.close.assert_called_once()
+        mock_conn.close.assert_called_once()
+
+    def test_signout_logs_logout_and_returns_200(self):
+        with patch.object(backend_app, "user_exists", return_value=True), \
+             patch.object(backend_app, "write_log") as mock_log:
+            resp = self.client.post("/api/signout", headers=self.auth_headers)
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json(), {"message": "Signed out"})
+        mock_log.assert_called_once_with(9, "logout", 200)
+
+
 if __name__ == "__main__":
     unittest.main()

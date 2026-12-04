@@ -387,7 +387,7 @@ def chat():
 @app.route("/api/history", methods=["GET"])
 @require_auth
 def history():
-    """Return the signed-in user's orders, oldest first."""
+    """Return the signed-in user's messages, oldest first."""
     user_id = g.user_id
 
     conn = get_connection()
