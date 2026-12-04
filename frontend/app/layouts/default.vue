@@ -5,11 +5,11 @@ const { isAuthenticated, signOut } = useAuth()
 <template>
   <div class="min-h-dvh flex flex-col neural-grid-bg text-[var(--pure-white)]">
     <div class="sticky top-0 z-50 px-4 pt-4 sm:px-8 lg:px-14">
-      <header class="mx-auto flex h-15 w-full max-w-[1600px] items-center justify-between rounded-full px-4 sm:px-6 tech-navbar">
+      <header class="mx-auto flex h-16 w-full max-w-[1600px] items-center justify-between gap-4 rounded-full px-5 sm:px-8 tech-navbar">
         <!-- Left: Brand Logo -->
         <NuxtLink
           to="/"
-          class="inline-flex items-center gap-2.5 cursor-pointer group"
+          class="inline-flex shrink-0 items-center gap-2.5 cursor-pointer group"
         >
           <span
             class="flex size-9 items-center justify-center rounded-full border border-[var(--accent-green)]/60 bg-[var(--charcoal-bg)] shadow-[0_0_14px_rgba(118,185,0,0.22)] transition-all group-hover:border-[var(--circuit-green)] group-hover:shadow-[0_0_18px_rgba(110,250,95,0.35)]"
@@ -30,7 +30,7 @@ const { isAuthenticated, signOut } = useAuth()
         </NuxtLink>
 
         <!-- Right: Authenticated Controls + Theme Toggle -->
-        <div class="flex items-center gap-2">
+        <div class="flex shrink-0 items-center gap-2">
           <ClientOnly>
             <template v-if="isAuthenticated">
               <NuxtLink
