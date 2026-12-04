@@ -1,8 +1,10 @@
 import os
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
+import jwt
 import mysql.connector
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -97,6 +99,67 @@ class TestStep2ErrorHandlers(unittest.TestCase):
                 )
         self.assertEqual(resp.status_code, 500)
         self.assertEqual(resp.get_json(), {"error": "Internal server error"})
+
+
+class TestStep3AuthAndJWT(unittest.TestCase):
+    def setUp(self):
+        backend_app.app.testing = False
+        backend_app.app.config["PROPAGATE_EXCEPTIONS"] = False
+        self.client = backend_app.app.test_client()
+
+    def _make_token(self, payload):
+        return jwt.encode(payload, backend_app.JWT_SECRET, algorithm="HS256")
+
+    def test_missing_token_returns_401(self):
+        resp = self.client.get("/api/me")
+        self.assertEqual(resp.status_code, 401)
+        self.assertEqual(resp.get_json(), {"error": "Authentication required"})
+
+    def test_blank_bearer_token_returns_401(self):
+        resp = self.client.get("/api/me", headers={"Authorization": "Bearer   "})
+        self.assertEqual(resp.status_code, 401)
+
+    def test_expired_token_returns_401(self):
+        token = self._make_token({
+            "sub": "1",
+            "exp": datetime.now(timezone.utc) - timedelta(seconds=10),
+        })
+        resp = self.client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(resp.status_code, 401)
+
+    def test_token_missing_sub_returns_401_not_500(self):
+        token = self._make_token({
+            "exp": datetime.now(timezone.utc) + timedelta(hours=1),
+        })
+        resp = self.client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(resp.status_code, 401)
+
+    def test_token_with_non_int_sub_returns_401_not_500(self):
+        token = self._make_token({
+            "sub": "not-a-number",
+            "exp": datetime.now(timezone.utc) + timedelta(hours=1),
+        })
+        resp = self.client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(resp.status_code, 401)
+
+    def test_deleted_user_token_returns_401(self):
+        token = self._make_token({
+            "sub": "999",
+            "exp": datetime.now(timezone.utc) + timedelta(hours=1),
+        })
+        with patch.object(backend_app, "user_exists", return_value=False):
+            resp = self.client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(resp.status_code, 401)
+
+    def test_valid_token_for_existing_user_returns_200(self):
+        token = self._make_token({
+            "sub": "42",
+            "exp": datetime.now(timezone.utc) + timedelta(hours=1),
+        })
+        with patch.object(backend_app, "user_exists", return_value=True):
+            resp = self.client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json(), {"user_id": 42})
 
 
 if __name__ == "__main__":

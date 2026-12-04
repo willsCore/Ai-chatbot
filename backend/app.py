@@ -1,5 +1,6 @@
 
-from flask import Flask, jsonify, request
+from functools import wraps
+from flask import Flask, g, jsonify, request
 from flask_cors import CORS
 import requests
 import os
@@ -105,12 +106,38 @@ def get_current_user_id():
     header = request.headers.get("Authorization", "")
     if not header.startswith("Bearer "):
         return None
-    token = header[len("Bearer "):]
+    token = header[len("Bearer "):].strip()
+    if not token:
+        return None
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
         return int(payload["sub"])
-    except jwt.InvalidTokenError:
+    except (jwt.InvalidTokenError, KeyError, ValueError, TypeError):
         return None
+
+
+def user_exists(user_id):
+    """Verify the authenticated user still exists in the database."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT 1 FROM users WHERE id = %s", (user_id,))
+        return cursor.fetchone() is not None
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def require_auth(fn):
+    """Ensure the request carries a valid Bearer token for an existing user."""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        user_id = get_current_user_id()
+        if user_id is None or not user_exists(user_id):
+            return jsonify({"error": "Authentication required"}), 401
+        g.user_id = user_id
+        return fn(*args, **kwargs)
+    return wrapper
 
 def write_log(user_id, event_type, status_code):
     """Record one event. Never raises, so a logging failure can't break a request."""
@@ -130,11 +157,9 @@ def write_log(user_id, event_type, status_code):
         print("Audit log failed:", repr(exc))
 
 @app.route("/api/me", methods=["GET"])
+@require_auth
 def me():
-    user_id = get_current_user_id()
-    if user_id is None:
-        return jsonify({"error": "Authentication required"}), 401
-    return jsonify({"user_id": user_id}), 200
+    return jsonify({"user_id": g.user_id}), 200
 
 
 @app.route("/api/signup", methods=["POST"])
@@ -226,11 +251,10 @@ def signin():
 
 
 @app.route("/api/chat", methods=['POST'])
+@require_auth
 def chat():
     """Send a message to the AI bot and return its reply."""
-    user_id = get_current_user_id()
-    if user_id is None:
-        return jsonify({"error": "Authentication required"}), 401
+    user_id = g.user_id
     
 
     data = request.get_json(silent=True) or {}
@@ -291,11 +315,10 @@ def chat():
         conn.close()
 
 @app.route("/api/history", methods=["GET"])
+@require_auth
 def history():
     """Return the signed-in user's orders, oldest first."""
-    user_id = get_current_user_id()
-    if user_id is None:
-        return jsonify({"error": "Authentication required"}), 401
+    user_id = g.user_id
 
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
@@ -316,11 +339,10 @@ def history():
 
 
 @app.route("/api/signout", methods=["POST"])
+@require_auth
 def signout():
     """Record that the signed-in user signed out."""
-    user_id = get_current_user_id()
-    if user_id is None:
-        return jsonify({"error": "Authentication required"}), 401
+    user_id = g.user_id
 
     write_log(user_id, "logout", 200)
     return jsonify({"message": "Signed out"}), 200
