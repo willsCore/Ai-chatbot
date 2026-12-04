@@ -2,21 +2,202 @@
 @import "@nuxt/ui";
 
 @theme static {
-  --font-sans: 'Public Sans', sans-serif;
+  --font-sans: 'Space Grotesk', system-ui, sans-serif;
+  --font-mono: 'Roboto Mono', ui-monospace, monospace;
 
-  --color-green-50: #EFFDF5;
-  --color-green-100: #D9FBE8;
-  --color-green-200: #B3F5D1;
-  --color-green-300: #75EDAE;
-  --color-green-400: #00DC82;
-  --color-green-500: #00C16A;
-  --color-green-600: #00A155;
-  --color-green-700: #007F45;
-  --color-green-800: #016538;
-  --color-green-900: #0A5331;
-  --color-green-950: #052E16;
+  --color-green-50: #F4FDE8;
+  --color-green-100: #E5FACB;
+  --color-green-200: #CCF59B;
+  --color-green-300: #A9EC60;
+  --color-green-400: #8AE02E;
+  --color-green-500: #76B900;
+  --color-green-600: #5E9400;
+  --color-green-700: #477100;
+  --color-green-800: #395900;
+  --color-green-900: #2F4A00;
+  --color-green-950: #182900;
 }
 
+/* Light theme tokens (used when user toggles theme) */
+:root {
+  --accent-green: #5E9400;
+  --circuit-green: #3D9900;
+  --electric-blue: #0088CC;
+  --deep-black: #F5F7F4;
+  --charcoal-bg: #FFFFFF;
+  --cool-grey: #D4DBD1;
+  --light-grey: #4B5563;
+  --pure-white: #111827;
+  --navbar-bg: rgba(245, 247, 244, 0.55);
+  --navbar-border: rgba(180, 190, 176, 0.5);
+  --grid-line: rgba(94, 148, 0, 0.08);
+  --card-inset: inset 0 0 10px rgba(0, 0, 0, 0.04);
+  --glow-intensity: 0.2;
+  --border-accent: 3px solid #5E9400;
+  --font-display: 'Space Grotesk', system-ui, sans-serif;
+  --font-tech: 'Roboto Mono', ui-monospace, monospace;
+}
+
+/* Dark theme tokens (default — Deep Learning High-Tech) */
+.dark {
+  --accent-green: #76B900;
+  --circuit-green: #6EFA5F;
+  --electric-blue: #00BFFF;
+  --deep-black: #1A1A1A;
+  --charcoal-bg: #2A2A2A;
+  --cool-grey: #4A4A4A;
+  --light-grey: #BDBDBD;
+  --pure-white: #FFFFFF;
+  --navbar-bg: rgba(26, 26, 26, 0.45);
+  --navbar-border: rgba(74, 74, 74, 0.45);
+  --grid-line: rgba(118, 185, 0, 0.045);
+  --card-inset: inset 0 0 15px rgba(0, 0, 0, 0.5);
+  --glow-intensity: 0.3;
+  --border-accent: 3px solid #76B900;
+}
+
+html,
+body {
+  background-color: var(--deep-black);
+  color: var(--pure-white);
+  font-family: var(--font-display);
+  scroll-behavior: smooth;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.font-tech {
+  font-family: var(--font-tech);
+}
+
+/* Deep Learning High-Tech Surfaces */
+.neural-grid-bg {
+  background-color: var(--deep-black);
+  background-image:
+    radial-gradient(circle at 18% 14%, rgba(118, 185, 0, 0.14) 0%, transparent 42%),
+    radial-gradient(circle at 84% 22%, rgba(0, 191, 255, 0.09) 0%, transparent 38%),
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px;
+}
+
+.tech-navbar {
+  background: var(--navbar-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--navbar-border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+.tech-card {
+  background: var(--charcoal-bg);
+  border: 1px solid var(--cool-grey);
+  box-shadow: var(--card-inset);
+  transition: all 0.25s ease;
+}
+
+.tech-card:hover {
+  border-color: var(--accent-green);
+  box-shadow:
+    var(--card-inset),
+    0 0 22px rgba(118, 185, 0, 0.16);
+}
+
+.tech-accent-left {
+  border-left: var(--border-accent);
+}
+
+.tech-glow-text {
+  text-shadow: 0 0 12px rgba(118, 185, 0, 0.35);
+}
+
+.tech-btn-primary {
+  background: #76B900;
+  color: #0D1400;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  box-shadow: 0 0 18px rgba(118, 185, 0, 0.28);
+}
+
+.tech-btn-primary:hover {
+  background: #87D100;
+  box-shadow: 0 0 26px rgba(110, 250, 95, 0.45);
+  transform: translateY(-1px);
+}
+
+.tech-btn-secondary {
+  background: var(--charcoal-bg);
+  color: var(--pure-white);
+  border: 1px solid var(--cool-grey);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.tech-btn-secondary:hover {
+  border-color: var(--electric-blue);
+  color: var(--electric-blue);
+  box-shadow: 0 0 18px rgba(0, 191, 255, 0.18);
+  transform: translateY(-1px);
+}
+
+.neural-3d-stage {
+  perspective: 1500px;
+}
+
+/* Neural & Data-Flow Animations */
+@keyframes data-flow {
+  0% {
+    stroke-dashoffset: 240;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes neural-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes neural-orbit {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-data-flow {
+  stroke-dasharray: 8 10;
+  animation: data-flow 10s linear infinite;
+}
+
+.animate-neural-pulse {
+  animation: neural-pulse 2.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.animate-neural-orbit {
+  animation: neural-orbit 28s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.animate-neural-orbit-reverse {
+  animation: neural-orbit 20s linear infinite reverse;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* Sage Markdown Prose */
 .sage-markdown > * + * {
   margin-top: 0.75rem;
 }
@@ -27,7 +208,7 @@
 .sage-markdown h4 {
   font-weight: 600;
   margin-top: 1.25rem;
-  color: var(--ui-text-highlighted);
+  color: var(--pure-white);
 }
 
 .sage-markdown h1 {
@@ -53,9 +234,9 @@
 }
 
 .sage-markdown blockquote {
-  border-left: 3px solid var(--ui-border-accented);
+  border-left: var(--border-accent);
   padding-left: 0.75rem;
-  color: var(--ui-text-muted);
+  color: var(--light-grey);
 }
 
 .sage-markdown table {
@@ -67,38 +248,45 @@
 
 .sage-markdown th,
 .sage-markdown td {
-  border: 1px solid var(--ui-border);
+  border: 1px solid var(--cool-grey);
   padding: 0.375rem 0.625rem;
   text-align: left;
 }
 
 .sage-markdown th {
   font-weight: 600;
-  background: var(--ui-bg-elevated);
+  background: var(--deep-black);
+  color: var(--pure-white);
 }
 
 .sage-markdown code {
-  background: var(--ui-bg-accented);
+  font-family: var(--font-tech);
+  background: var(--deep-black);
+  border: 1px solid var(--cool-grey);
+  color: var(--circuit-green);
   padding: 0.1rem 0.35rem;
   border-radius: 0.25rem;
-  font-size: 0.875em;
+  font-size: 0.85em;
 }
 
 .sage-markdown pre {
   overflow-x: auto;
-  padding: 0.875rem;
-  background: var(--ui-bg-inverted);
-  color: var(--ui-text-inverted);
+  padding: 0.875rem 1rem;
+  background: #141414;
+  border: 1px solid var(--cool-grey);
+  border-left: var(--border-accent);
+  color: #FFFFFF;
   border-radius: 0.5rem;
 }
 
 .sage-markdown pre code {
   background: transparent;
+  border: none;
   padding: 0;
-  color: inherit;
+  color: #E8F5E9;
 }
 
 .sage-markdown a {
-  color: var(--ui-primary);
+  color: var(--electric-blue);
   text-decoration: underline;
 }
