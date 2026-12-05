@@ -1,161 +1,203 @@
-# AI Chatbot
+# Sage — Full-Stack Multimodal AI Chatbot
 
-A full-stack AI chatbot web app. Users can sign up, sign in, chat with Sage, an AI assistant powered by the OpenRouter API, and review their previous conversations.
+A full-stack AI chatbot web application featuring **Sage**, an AI assistant powered by the OpenRouter API. Users can create an account, sign in with JWT authentication, chat with rolling conversation memory, upload images directly from their device for vision analysis, dictate prompts by voice, and search their persisted chat history.
 
-## What It Does
-
-This app lets you have a conversation with an AI assistant in your browser, similar to ChatGPT.
-
-1. **Create an account:** sign up with a name, email and password. Passwords are stored as hashes, never as plain text.
-2. **Sign in:** log in with your name and password. The app gives you a token that proves who you are for the next hour.
-3. **Chat with Sage:** type a message and the app sends it to an AI model through OpenRouter. Sage replies in a chat window.
-4. **Review your history:** every message you send and every reply is saved, and you can see your previous chats on the history page. You only see your own chats.
-5. **Activity tracking:** the app records sign-ins, failed sign-ins, sign-outs and chat requests, so there is a record of who did what and when.
-
-Bonus features (planned): speak your message instead of typing, and send an image for the AI to describe.
-
-### Meet Sage
-
-Sage is the app's built-in AI assistant. Its identity comes from a system message in `backend/persona.py`, which is sent with every request. That is why Sage introduces itself by name and answers in a consistent style.
-
-**What Sage helps with**
-- Answering questions and explaining ideas.
-- Writing, learning, brainstorming and coding.
-- Follow-up questions. The last 10 saved messages are sent as context, so "What is my name?" works after you have said your name.
-
-**How Sage talks**
-- Starts with the direct answer, then adds short reasoning, examples or next steps when they help.
-- Keeps replies short for simple questions and detailed for complex ones.
-- Matches your tone, whether casual, professional, technical or creative.
-- Avoids filler, repetition and excessive emojis.
-
-**Sage's principles**
-- Calm, friendly, practical and nonjudgmental.
-- Honest about uncertainty. It says when it doesn't know instead of inventing facts or abilities.
-- Always an AI assistant, never pretending to be human.
-- Politely declines harmful requests and suggests a safe alternative when possible.
-
-**Limits**
-- No long-term memory beyond the last 10 messages, and no web access or tools.
-- It only sees the signed-in user's own messages.
+---
 
 ## Tech Stack
 
-- **Database:** MySQL (XAMPP / phpMyAdmin)
-- **Backend:** Python + Flask
-- **Frontend:** Nuxt (Vue) with Nuxt UI
-- **AI:** OpenRouter API
-
-## Features
-
-- Sign up and sign in with a name and password
-- Chat with an AI bot that has its own persona
-- Chat history saved per user
-- Activity logging (logins, logouts, and requests)
-
-## Database
-
-Create the database by running `database/schema.sql` in phpMyAdmin (SQL tab). It creates a database named `ai_chatbot` with three tables.
-
-### Tables
-
-| Table | Purpose |
-|-------|---------|
-| `users` | One row per registered user: name, email, password hash, created time |
-| `chat_history` | One row per message, with a `role` of `user` or `assistant`, owned by a user |
-| `logs` | One row per event: login, logout, or request, with path, method and status code |
-
-### Key rules
-
-- `users.name` and `users.email` are `UNIQUE` because name is used to sign in, so two users with the same name would make signin ambiguous, and each email should belong to one account.
-- `chat_history.user_id` uses `ON DELETE CASCADE` because messages belong to the user, so deleting an account removes their chats and leaves no orphan rows.
-- `logs.user_id` allows `NULL` and uses `ON DELETE SET NULL` because logs are a record of system activity that should survive a user deletion, and failed signins have no user id to store.
-- Passwords are stored only as hashes in `users.password_hash`, never as plain text.
-- The bot's persona is not stored in the database. It is the same for every request, so it lives in the Flask code.
-
-## Backend
-
-The backend is a Flask REST API that handles accounts, the AI chat, saved history and activity logging.
-
-### Setup
-
-1. `cd backend`
-2. Create and activate a virtual environment:
-   - `python -m venv venv`
-   - Windows (Git Bash): `source venv/Scripts/activate`
-   - macOS / Linux: `source venv/bin/activate`
-3. Install dependencies: `pip install -r requirements.txt`
-4. Copy `.env.example` to `backend/.env` and fill in your real values. Never commit `.env`.
-5. Start **MySQL** in XAMPP and make sure the `ai_chatbot` database exists (see the Database section).
-6. Run the server: `python app.py`. It starts on `http://127.0.0.1:5000`.
-
-### Environment variables
-
-| Variable | Purpose |
+| Layer | Technology |
 |---|---|
-| `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | MySQL connection (XAMPP defaults: `localhost`, `root`, empty, `ai_chatbot`) |
-| `OPENROUTER_API_KEY` | Your OpenRouter API key |
-| `OPENROUTER_MODEL` | OpenRouter model ID for text chat |
-| `OPENROUTER_VISION_MODEL` | OpenRouter vision model ID for `/api/vision` image uploads |
-| `JWT_SECRET` | Long random string used to sign auth tokens |
-| `CORS_ORIGINS` | Comma-separated allowed frontend origins (default: `http://localhost:3000,http://127.0.0.1:3000`) |
-| `FLASK_DEBUG` | Set to `true` for local debug mode (default: `false`) |
+| **Frontend** | Nuxt 4, Vue 3, Nuxt UI 4, Tailwind CSS 4, TypeScript |
+| **Backend** | Python 3, Flask, PyJWT, Flask-CORS, Flask-Limiter, Werkzeug |
+| **Database** | MySQL (XAMPP / phpMyAdmin) with `MySQLConnectionPool` |
+| **AI Provider** | OpenRouter Chat Completions API (text + vision models) |
+
+---
+
+## Key Features
+
+- **Secure Authentication:** Sign up and sign in with salted Werkzeug password hashes, HS256 JWT tokens (1-hour expiry), user-existence verification on every protected call, and rate-limited auth routes.
+- **Context-Aware AI Chat:** Multi-turn conversations with Sage (`backend/persona.py`) using the last 10 saved messages per user as rolling context.
+- **Device Image Vision:** Upload PNG, JPEG, GIF, or WebP images up to 5 MB via file picker, drag-and-drop, or clipboard paste (`POST /api/vision`) with server-side magic-byte validation.
+- **Voice Dictation:** Hands-free speech-to-text input in Chrome and Edge via the browser Web Speech API (`useVoiceInput`).
+- **ChatGPT-Style Responsive Workspace:** Dark/light theme toggle, collapsible desktop sidebar / mobile slideover drawer, optimistic messages, thinking shimmer, and sanitized Markdown (`marked` + `DOMPurify`) with copy buttons.
+- **Searchable History Archive & Audit Logs:** Dedicated `/history` page with search, `All` / `Text` / `Vision` filters, and `Oldest` / `Newest` sorting, backed by per-user `chat_history` and system-wide `logs` tables.
+
+---
+
+## Project Structure
+
+```text
+ai_chatbot/
+├── .env.example                 # Template for backend environment variables
+├── database/
+│   └── schema.sql               # MySQL schema (users, chat_history, logs)
+├── backend/
+│   ├── app.py                   # Flask REST API, auth, pooling, rate limits, OpenRouter
+│   ├── persona.py               # Sage system prompt definition
+│   ├── requirements.txt         # Pinned Python dependencies
+│   └── tests/
+│       └── test_app.py          # 38-test Python unittest suite
+└── frontend/
+    ├── nuxt.config.ts           # Nuxt 4, Nuxt UI 4, dark mode default, runtimeConfig
+    ├── package.json             # Frontend scripts and dependencies
+    └── app/
+        ├── app.vue              # Root shell, Google Fonts, SEO/Open Graph meta
+        ├── app.config.ts        # Green/neutral Nuxt UI color config
+        ├── assets/css/main.css  # Theme CSS variables, neural grid, Markdown styles
+        ├── layouts/             # default.vue (public) & workspace.vue (full-height chat)
+        ├── middleware/          # auth.ts & guest.ts route guards
+        ├── composables/         # useAuth, useApi, useChat, useMarkdown, useVoiceInput
+        ├── components/          # ChatSidebar, ChatMessageBubble, ChatComposer
+        ├── types/               # Shared TypeScript API & chat types
+        └── pages/               # index.vue, signin.vue, signup.vue, chat.vue, history.vue
+```
+
+---
+
+## Quick Start (Run Locally)
+
+### 1. Database Setup (XAMPP / MySQL)
+1. Start **MySQL** in XAMPP.
+2. Open **phpMyAdmin** → **SQL** tab and execute `database/schema.sql`.
+3. Confirm the `ai_chatbot` database is created with `users`, `chat_history`, and `logs`.
+
+### 2. Backend Setup (Flask API)
+```powershell
+cd backend
+python -m venv venv
+.\venv\Scripts\Activate.ps1        # macOS / Linux: source venv/bin/activate
+pip install -r requirements.txt
+```
+Copy `.env.example` to `backend/.env`, fill in your values (never commit `.env`), and start the API:
+```powershell
+python app.py
+```
+The backend runs at `http://127.0.0.1:5000`.
+
+### 3. Frontend Setup (Nuxt 4)
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+The frontend runs at `http://localhost:3000`.
+
+### Environment Variables (`backend/.env`)
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `DB_HOST`, `DB_USER`, `DB_NAME` | Yes | MySQL connection (`localhost`, `root`, `ai_chatbot` for XAMPP) |
+| `DB_PASSWORD` | No | MySQL password (empty by default on XAMPP) |
+| `OPENROUTER_API_KEY` | Yes | Your OpenRouter API key |
+| `OPENROUTER_MODEL` | Yes | OpenRouter model ID for `/api/chat` |
+| `OPENROUTER_VISION_MODEL` | For vision | OpenRouter vision-capable model ID for `/api/vision` |
+| `JWT_SECRET` | Yes | Long random secret (32+ chars) used to sign HS256 tokens |
+| `CORS_ORIGINS` | No | Comma-separated allowed origins (default: `http://localhost:3000,http://127.0.0.1:3000`) |
+| `FLASK_DEBUG` | No | Set to `true` for local debug mode (default: `false`) |
+
+---
+
+## Meet Sage
+
+Sage's persona lives in `backend/persona.py` and is prepended as the `system` message on every chat and vision call:
+
+- **Direct & adaptable:** Leads with the answer, matches the user's tone, and stays concise for simple prompts or detailed for complex ones.
+- **Honest & safe:** Clearly states uncertainty instead of fabricating facts, never pretends to be human, and politely declines harmful requests.
+- **Context scope:** Uses the signed-in user's last 10 saved messages as rolling context; no external web tools or cross-user visibility.
+
+---
+
+## Database Schema
+
+Defined in `database/schema.sql`:
+
+| Table | Purpose | Key Constraints |
+|---|---|---|
+| `users` | Registered accounts (`name`, `email`, `password_hash`, `created_at`) | `name` (`VARCHAR(50)`) and `email` (`VARCHAR(255)`) are `UNIQUE`; passwords stored only as salted hashes |
+| `chat_history` | Per-user message log (`user_id`, `role`, `content`, `created_at`) | `role` is `ENUM('user','assistant')`; `ON DELETE CASCADE` removes orphan messages when a user is deleted |
+| `logs` | Audit trail (`user_id`, `event_type`, `path`, `method`, `status_code`, `created_at`) | Nullable `user_id` with `ON DELETE SET NULL` so security logs survive account deletion and record failed sign-ins |
+
+---
+
+## Backend API Reference
+
+Protected routes require `Authorization: Bearer <token>` (obtained from `POST /api/signin`, valid for 1 hour). All errors return JSON in the form `{"error": "message"}`.
 
 ### Endpoints
 
-Protected endpoints need the header `Authorization: Bearer <token>`. The token comes from `/api/signin` and expires after 1 hour.
+| Method | Path | Auth | Rate Limit | Purpose | Status Codes |
+|---|---|---|---|---|---|
+| `POST` | `/api/signup` | No | `10/hour` | Create an account (`name`, `email`, `password`, `confirm_password`) | `201`, `400`, `409`, `429` |
+| `POST` | `/api/signin` | No | `10/min` | Authenticate with `name` + `password` and issue a 1h JWT | `200`, `400`, `401`, `429` |
+| `POST` | `/api/signout` | Yes | `120/min` | Record a `logout` audit event (client discards stateless token) | `200`, `401` |
+| `GET` | `/api/me` | Yes | `120/min` | Verify Bearer token and return `{"user_id": ...}` | `200`, `401` |
+| `POST` | `/api/chat` | Yes | `20/min` | Send a text message (≤ 2000 chars) and receive Sage's reply | `200`, `400`, `401`, `429`, `502` |
+| `POST` | `/api/vision` | Yes | `10/min` | Upload an image (`multipart/form-data`: `image` + optional `question`) | `200`, `400`, `401`, `413`, `429`, `502` |
+| `GET` | `/api/history` | Yes | `120/min` | List the signed-in user's saved messages, oldest first | `200`, `401` |
 
-| Method | Path | Auth | Purpose | Status codes |
-|---|---|---|---|---|
-| POST | `/api/signup` | No | Create an account (`name`, `email`, `password`, `confirm_password`) | `201`, `400`, `409`, `429` |
-| POST | `/api/signin` | No | Sign in with `name` and `password`, returns a token | `200`, `400`, `401`, `429` |
-| POST | `/api/signout` | Yes | Record a logout event | `200`, `401` |
-| POST | `/api/chat` | Yes | Send a text message to Sage and get a reply | `200`, `400`, `401`, `429`, `502` |
-| POST | `/api/vision` | Yes | Upload an image (`multipart/form-data`: `image` file + optional `question`) for Sage to analyze | `200`, `400`, `401`, `413`, `429`, `502` |
-| GET | `/api/history` | Yes | List the signed-in user's saved messages, oldest first | `200`, `401` |
-| GET | `/api/me` | Yes | Return the signed-in user's id (token check) | `200`, `401` |
+### Status Codes
 
-### Status codes
-
-| Code | Meaning in this API |
+| Code | Meaning |
 |---|---|
-| `200` | Success |
-| `201` | Account created |
-| `400` | Invalid request (missing field, invalid email, unsupported image format, message too long) |
-| `401` | Missing, invalid, expired, or deleted-user token, or wrong name/password |
-| `409` | Name or email already exists |
-| `413` | Uploaded image file exceeds the 5 MB limit |
+| `200` / `201` | Request succeeded / account created |
+| `400` | Validation error (missing field, invalid email, unsupported image format, message too long) |
+| `401` | Missing, expired, malformed, or deleted-user token, or invalid credentials |
+| `409` | Username or email already exists |
+| `413` | Uploaded image exceeds the 5 MB limit |
 | `429` | Rate limit exceeded |
-| `502` | The AI service (OpenRouter) failed or returned an empty reply |
-| `503` | Database service unavailable |
+| `502` | OpenRouter request failed or returned an empty reply |
+| `503` | MySQL database unavailable |
 
-All errors return JSON in the form `{"error": "message"}`.
+### Security & Reliability Highlights
 
-### Design notes
+- **Fail-fast startup validation:** Missing required env vars raise a `RuntimeError` immediately on boot.
+- **Connection pooling & lifecycle:** Uses `MySQLConnectionPool(pool_size=5)`; `/api/chat` releases its read connection before awaiting OpenRouter and saves user + assistant rows together only after a valid reply.
+- **Magic-byte image validation:** `/api/vision` inspects actual file header bytes (PNG, JPEG, GIF, WebP) instead of trusting extensions, sends a base64 Data URI to OpenRouter, and stores `[Image: <safe_filename>]` + question in `chat_history` so MySQL `TEXT` columns never overflow.
+- **Consistent JSON errors:** Global Flask handlers return clean JSON for `404`, `405`, `413`, `429`, `mysql.connector.Error` (`503`), and unexpected exceptions (`500`).
 
-- **Startup validation:** required environment variables are checked on boot so missing config fails fast.
-- **Passwords** are stored only as salted hashes (Werkzeug) and validated for length (8–128 chars, non-blank).
-- **SQL** uses parameterized queries (`%s` placeholders) and a `MySQLConnectionPool` (`pool_size=5`).
-- **Sign-in errors** use one generic message, "Invalid name or password", so attackers can't learn which names exist.
-- **Ownership & auth:** `@require_auth` verifies the JWT and confirms the user still exists in MySQL; the user id always comes from the token.
-- **Chat flow:** history is read and the DB connection is released before calling OpenRouter; user message and reply are saved together only on a valid AI response.
-- **Vision uploads:** `/api/vision` accepts `multipart/form-data` up to 5 MB, validates real file magic bytes (PNG, JPEG, GIF, WebP), sends a base64 Data URI to OpenRouter, and saves `[Image: <filename>]` + question to `chat_history` without storing raw base64 in MySQL.
-- **Rate limiting (`Flask-Limiter`):** `120/min` default, `10/hr` on `/api/signup`, `10/min` on `/api/signin`, `20/min` on `/api/chat`, and `10/min` on `/api/vision`.
-- **Logging:** logins, failed logins, logouts, chat, and vision requests are written to the `logs` table. A logging failure never breaks a request.
-- **Signout:** tokens are stateless, so signout records the event and the frontend must discard the token. It stays valid until it expires.
-- **CORS & debug:** configured via `CORS_ORIGINS` and `FLASK_DEBUG` environment variables.
+---
 
-### Running Backend Tests
+## Frontend Architecture
 
-Run the unit test suite (38 tests, using Python's built-in `unittest` with mocked DB and OpenRouter calls):
+### Pages
 
+| Route | Layout & Guard | Description |
+|---|---|---|
+| `/` | `default` | Dark-first responsive hero with translucent floating navbar, theme toggle, and animated 3D neural core |
+| `/signin`, `/signup` | `default` + `guest` | Responsive frosted glass auth forms with validation, show/hide password toggle, and Back to home link |
+| `/chat` | `workspace` + `auth` | Full-height ChatGPT-style workspace with collapsible slideover sidebar, starter pills, optimistic messaging, unboxed Markdown replies, and floating multimodal composer (image upload + voice mic) |
+| `/history` | `workspace` + `auth` | Searchable archive with `All` / `Text` / `Vision` filters, `Oldest` / `Newest` sorting, date dividers, and full Markdown rendering |
+
+### Shared Composables (`frontend/app/composables/`)
+
+- `useAuth` — Manages the `chatbot_token` cookie (`maxAge: 3600`, `sameSite: 'lax'`), `signUp`, `signIn`, `signOut`, and `extractApiError`.
+- `useApi` — Wraps `$fetch` with automatic `Authorization` headers and centralized `401` session-expired redirects.
+- `useChat` — Handles history loading, optimistic text/vision message sending, `URL.createObjectURL` preview cleanup, and error rollback.
+- `useMarkdown` — Client-safe `marked` + `DOMPurify` HTML sanitization.
+- `useVoiceInput` — Web Speech API wrapper with live recording state and `onUnmounted` cleanup.
+
+---
+
+## Testing & Verification
+
+### Backend Unit Tests (38 tests)
+Runs offline using Python's built-in `unittest` with mocked MySQL and OpenRouter calls:
 ```powershell
 .\backend\venv\Scripts\python.exe -m unittest discover -s backend/tests -v
 ```
 
+### Frontend Typecheck
+```powershell
+npm --prefix frontend run typecheck
+```
+
+---
+
 ## Project Status
 
-- [x] Task 1: Database
-- [x] Task 2: Backend (Flask API + device image upload vision route + unit tests)
-- [ ] Task 3: Frontend (rebuild planned)
-- [ ] Task 4: Audio and vision UI integration
+- [x] **Task 1:** Database schema (`users`, `chat_history`, `logs`)
+- [x] **Task 2:** Hardened Flask REST API, MySQL pooling, rate limiting, and 38 unit tests
+- [x] **Task 3:** Responsive Nuxt 4 + Nuxt UI 4 frontend (`/`, `/signin`, `/signup`, `/chat`, `/history`)
+- [x] **Task 4:** Multimodal voice input (Web Speech API) and device image upload vision (`POST /api/vision`)
